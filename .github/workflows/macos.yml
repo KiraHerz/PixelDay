@@ -1,0 +1,42 @@
+name: PixelDay for macOS
+on:
+  workflow_dispatch:
+    inputs:
+      recipient:
+        description: "Optional delivery certificate (public X.509 DER in Base64). Leave blank to test only."
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test calendar and local data
+        run: node --test mac/tests/model.test.js
+      - name: Build universal app and verify disk image
+        run: bash mac/build.sh
+      - name: Smoke test native app and local web view
+        run: mac/dist/PixelDay.app/Contents/MacOS/PixelDay --smoke-test
+      - name: Encrypt the disk image for its recipient
+        if: inputs.recipient != ''
+        env:
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RECIPIENT" | openssl base64 -A -d | openssl x509 -inform DER -out "$RUNNER_TEMP/recipient.pem"
+          shasum -a 256 mac/dist/PixelDay-Mac.dmg
+          openssl smime -encrypt -binary -aes256 -in mac/dist/PixelDay-Mac.dmg -outform DER -out "$RUNNER_TEMP/PixelDay.p7m" "$RUNNER_TEMP/recipient.pem"
+      - name: Deliver encrypted build
+        if: inputs.recipient != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: PixelDay-encrypted
+          path: ${{ runner.temp }}/PixelDay.p7m
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
