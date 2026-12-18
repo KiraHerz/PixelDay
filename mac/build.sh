@@ -48,25 +48,18 @@ for cpu in arm64 x86_64; do
     min_os="$(plutil -extract "LSMinimumSystemVersionByArchitecture.$cpu" raw "$app/Contents/Info.plist")"
     xcrun --sdk macosx swiftc -swift-version 5 -O -module-name PixelDay \
         -sdk "$sdk" -target "${cpu}-apple-macos${min_os}" \
-        -Xlinker -rpath -Xlinker /usr/lib/swift \
-        -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
         -framework AppKit -framework WebKit -framework ServiceManagement \
         "$source_dir/App.swift" -o "$tmp/PixelDay-$cpu"
     xcrun vtool -show-build "$tmp/PixelDay-$cpu"
-    otool -L "$tmp/PixelDay-$cpu"
+    # Catalina and later ship the Swift runtime. Keep both slices self-contained.
+    otool -L "$tmp/PixelDay-$cpu" | tee "$tmp/links-$cpu"
+    if grep -Eq '^[[:space:]]+@' "$tmp/links-$cpu"; then
+        echo "This binary depends on a library outside the system runtime." >&2
+        exit 1
+    fi
 done
 xcrun lipo -create "$tmp/PixelDay-arm64" "$tmp/PixelDay-x86_64" -output "$binary"
 chmod 755 "$binary"
-# Older OS releases may need Swift compatibility libraries. Copy just the ones
-# linked by this executable, as the Xcode embed Swift libraries phase would.
-frameworks="$app/Contents/Frameworks"
-mkdir -p "$frameworks"
-xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$binary" \
-    --destination "$frameworks" --filter-for-swift-os --sign -
-for lib in "$frameworks"/*.dylib; do
-    [[ -f "$lib" ]] || continue
-    codesign --verify --strict --all-architectures "$lib"
-done
 # Local ad-hoc signature. This is not a Developer ID signing or notarization step.
 codesign --force --sign - --timestamp=none "$app"
 
