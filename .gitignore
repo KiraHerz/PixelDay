@@ -1,0 +1,13 @@
+/bin/
+/obj/
+.vs/
+*.user
+*.suo
+*.exe
+*.dll
+*.pdb
+*.lnk
+tasks.xml*
+*.bak
+*.tmp
+model-tests-*/
