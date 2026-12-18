@@ -7,8 +7,12 @@
     if(text!=null)n.textContent=text;
     return n;
   };
-  const host=window.webkit?.messageHandlers?.pixelday;
-  const post=(type, options={})=>host?.postMessage({type,...options});
+  const host=window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.pixelday;
+  const post=(type, options={})=>host && host.postMessage({type,...options});
+  function replaceContents(root,...children){
+    root.textContent='';
+    root.append(...children);
+  }
   const pad=x=>String(x).padStart(2,'0');
   const iso=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
   const local=s=>new Date(s+'T12:00:00');
@@ -44,7 +48,7 @@
   for(const node of document.querySelectorAll('[data-icon]'))icon(node.dataset.icon,node);
   function button(label,fn,child,cls) {
     const b=el('button',cls); b.type='button';b.title=label;b.setAttribute('aria-label',label);
-    b.append(child??label); b.onclick=fn; return b;
+    b.append(child==null?label:child); b.onclick=fn; return b;
   }
   const numbers=['01110/11011/11011/11011/11011/11011/01110','00110/01110/00110/00110/00110/00110/01111',
     '01110/11011/00011/00110/01100/11000/11111','11110/00011/00011/01110/00011/00011/11110',
@@ -68,7 +72,7 @@
       }
     }
   }
-  let planner,today,selected,month,folded=false,page='',manual=false,startup=false,report=false;
+  let planner,today,selected,month,folded=false,page='',manual=false,startup=false,report=false,systemLogin=false;
   let undo=null,undoTimer,happyTimer,joy=false,edit=null,previousLayout='';
   const field=$('#new'), list=$('#list');
   function drawPup(blink=false){
@@ -109,7 +113,7 @@
   };
   function row(item) {
     const r=el('div','row'+(item.important?' important':''));
-    if(edit?.item===item){
+    if(edit && edit.item===item){
       const input=el('input');input.value=edit.value;input.maxLength=500;input.setAttribute('aria-label','Изменить дело');
       input.oninput=()=>{edit.value=input.value};
       const submit=()=>{
@@ -149,8 +153,8 @@
     const rows=planner.items.filter(i=>now?i.day<=today:i.day===selected)
       .sort((a,b)=>Number(b.important)-Number(a.important)||a.day.localeCompare(b.day)).map(row);
     if(now&&(report||planner.showWeek()))rows.unshift(summary());
-    list.replaceChildren(...rows);
-    $('#undo').hidden=!undo;$('#undo span').textContent=undo?.done?'Дело выполнено!':'Дело удалено';
+    replaceContents(list,...rows);
+    $('#undo').hidden=!undo;$('#undo span').textContent=undo && undo.done?'Дело выполнено!':'Дело удалено';
   }
   function calendar(){
     const wrap=$('#page'), nav=el('div','nav'),grid=el('div','grid'),buttons=el('div','pair');
@@ -169,18 +173,18 @@
       grid.append(btn);
     }
     buttons.append(button('Сегодня',()=>showDay(today)),button('Закрыть',()=>open('')));
-    wrap.replaceChildren(nav,grid,buttons);
+    replaceContents(wrap,nav,grid,buttons);
   }
   function menu(){
-    const wrap=$('#page');wrap.replaceChildren();
+    const wrap=$('#page');replaceContents(wrap);
     function entry(id,text,action){
       const b=button(text,action,icon(id),'menu-item');b.append(text);wrap.append(b);
     }
     entry('calendar','Календарь',()=>open('calendar'));
     entry('trophy','Сводка за неделю',()=>{report=true;showDay(today)});
     if(manual)entry('resize','Высота по списку дел',()=>{post('reset',{width:false});open('')});
-    entry('resize','Исходный размер окна',()=>{post('reset',{width:true});open('')});
-    if(host)entry(startup?'ok':'plus',startup?'Отключить автозапуск':'Включить автозапуск',
+    if(host)entry('resize','Исходный размер окна',()=>{post('reset',{width:true});open('')});
+    if(host)entry(startup?'ok':'plus',systemLogin?'Как настроить автозапуск':startup?'Отключить автозапуск':'Включить автозапуск',
       ()=>post('startup',{enabled:!startup}));
     entry('minus','Свернуть в плашку',fold);
     if(host)entry('close','Выйти из виджета',()=>post('quit'));
@@ -219,7 +223,7 @@
     if(field.value.trim()){
       const item=planner.add(field.value,selected);field.value='';save();render();
       const last=Array.from(list.querySelectorAll('.label')).find(b=>b.textContent===item.text);
-      last?.scrollIntoView({block:'nearest'});
+      if(last)last.scrollIntoView({block:'nearest'});
     }
     field.focus();
   };
@@ -235,16 +239,17 @@
     if(e.key==='d'){e.preventDefault();open(page==='calendar'?'':'calendar')}
   });
   window.pixelPrefs=p=>{
-    startup=!!p.startup;manual=!!p.manual;
+    startup=!!p.startup;manual=!!p.manual;systemLogin=!!p.systemLogin;
     if(page==='menu')render();
   };
   window.pixelExpand=()=>open('');
-  window.pixelInit=({state,startup:s,manual:m,folded:f})=>{
+  window.pixelInit=({state,startup:s,manual:m,folded:f,systemLogin:login})=>{
+    systemLogin=!!login;
     const now=new Date();today=selected=iso(now);drawClock(now);
     planner=new Planner(state,today);startup=s;manual=m;folded=!!f&&!planner.showWeek();
     render();save();
   };
-  new ResizeObserver(()=>{if(planner)layout()}).observe(list);
+  if(window.ResizeObserver)new ResizeObserver(()=>{if(planner)layout()}).observe(list);
   let width=innerWidth;
   window.addEventListener('resize',()=>{if(width!==innerWidth&&planner){width=innerWidth;layout()}});
   setInterval(tick,5000);window.addEventListener('focus',tick);

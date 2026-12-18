@@ -45,13 +45,28 @@ iconutil -c icns "$icons" -o "$resources/PixelDay.icns"
 
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 for cpu in arm64 x86_64; do
+    min_os="$(plutil -extract "LSMinimumSystemVersionByArchitecture.$cpu" raw "$app/Contents/Info.plist")"
     xcrun --sdk macosx swiftc -swift-version 5 -O -module-name PixelDay \
-        -sdk "$sdk" -target "${cpu}-apple-macos13.0" \
+        -sdk "$sdk" -target "${cpu}-apple-macos${min_os}" \
+        -Xlinker -rpath -Xlinker /usr/lib/swift \
+        -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
         -framework AppKit -framework WebKit -framework ServiceManagement \
         "$source_dir/App.swift" -o "$tmp/PixelDay-$cpu"
+    xcrun vtool -show-build "$tmp/PixelDay-$cpu"
+    otool -L "$tmp/PixelDay-$cpu"
 done
 xcrun lipo -create "$tmp/PixelDay-arm64" "$tmp/PixelDay-x86_64" -output "$binary"
 chmod 755 "$binary"
+# Older OS releases may need Swift compatibility libraries. Copy just the ones
+# linked by this executable, as the Xcode embed Swift libraries phase would.
+frameworks="$app/Contents/Frameworks"
+mkdir -p "$frameworks"
+xcrun swift-stdlib-tool --copy --platform macosx --scan-executable "$binary" \
+    --destination "$frameworks" --filter-for-swift-os --sign -
+for lib in "$frameworks"/*.dylib; do
+    [[ -f "$lib" ]] || continue
+    codesign --verify --strict --all-architectures "$lib"
+done
 # Local ad-hoc signature. This is not a Developer ID signing or notarization step.
 codesign --force --sign - --timestamp=none "$app"
 
@@ -68,18 +83,21 @@ verify_app "$app"
 ln -s /Applications "$payload/Applications"
 cat > "$payload/Установка.txt" <<'GUIDE'
 PixelDay для Mac
-macOS 13 Ventura или новее • Apple Silicon и Intel
+Mac с Intel от macOS 10.15 • Apple Silicon от macOS 11
 
 1. Перетащите PixelDay в папку «Программы» (Applications) в этом окне.
 2. Дождитесь окончания копирования и извлеките диск PixelDay в Finder.
 3. Откройте PixelDay из папки «Программы».
 
 Виджет работает поверх других окон. Управлять им можно через значок
-в строке меню. Автозапуск включается в меню виджета.
+в строке меню. Для настройки автозапуска откройте меню виджета.
 
 Эта сборка подписана локально без сертификата Developer ID и не прошла
 нотариальную проверку Apple. При первом запуске macOS может показать
 предупреждение или заблокировать приложение.
+Если Finder не открывает программу, обратите внимание на сообщение
+о PixelDay в разделе «Конфиденциальность и безопасность» настроек Mac.
+Подробнее на сайте Apple https://support.apple.com/ru-ru/102445
 GUIDE
 
 hdiutil create -volname PixelDay -srcfolder "$payload" -fs HFS+ \
@@ -104,3 +122,6 @@ fi
 mv "$app" "$dist/PixelDay.app"
 mv -f "$image" "$dist/PixelDay-Mac.dmg"
 shasum -a 256 "$dist/PixelDay-Mac.dmg"
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    bash "$source_dir/tests/check-finder.sh" "$dist/PixelDay-Mac.dmg"
+fi

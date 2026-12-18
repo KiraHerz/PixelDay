@@ -37,25 +37,25 @@
   }
 
   class Planner {
-    #pending = new WeakSet();
-
     constructor(state, today) {
-      state = state ?? {};
+      // Avoid private-method syntax unsupported by the WebKit shipped with Big Sur.
+      this._pending = new WeakSet();
+      if (state == null) state = {};
       if (typeof state !== 'object' || Array.isArray(state) ||
           ('items' in state && !Array.isArray(state.items))) {
         throw new TypeError('Не удалось прочитать список дел');
       }
-      this.items = (state.items ?? []).map(copyItem);
+      this.items = (state.items || []).map(copyItem);
       if (new Set(this.items.map(item => item.id)).size !== this.items.length) {
         throw new TypeError('Повторяется номер дела');
       }
-      this.firstDay = state.firstDay ?? today;
-      this.dismissedFriday = state.dismissedFriday ?? null;
+      this.firstDay = state.firstDay == null ? today : state.firstDay;
+      this.dismissedFriday = state.dismissedFriday == null ? null : state.dismissedFriday;
       calendarDate(this.firstDay);
       if (this.dismissedFriday !== null) calendarDate(this.dismissedFriday);
       this.fridayReport = copyReport(state.fridayReport);
       this.counts = {};
-      for (const [day, count] of Object.entries(state.counts ?? {})) {
+      for (const [day, count] of Object.entries(state.counts || {})) {
         calendarDate(day);
         if (!Number.isSafeInteger(count) || count < 0) throw new TypeError('Неверное число дел');
         if (count) this.counts[day] = count;
@@ -70,8 +70,8 @@
       // Capture a missed Friday before pruning the counters or changing open tasks.
       if (today === this.friday) {
         this.fridayReport = null;
-      } else if (this.friday >= this.firstDay && this.fridayReport?.end !== this.friday) {
-        this.fridayReport = this.#summary(shift(this.friday, -4), this.friday);
+      } else if (this.friday >= this.firstDay && (!this.fridayReport || this.fridayReport.end !== this.friday)) {
+        this.fridayReport = this._summary(shift(this.friday, -4), this.friday);
       }
       const earliest = shift(today, -6);
       for (const day of Object.keys(this.counts)) {
@@ -82,7 +82,7 @@
     add(text, day, important = false) {
       if (typeof text !== 'string' || !text.trim()) throw new TypeError('Введите текст дела');
       calendarDate(day);
-      const id = globalThis.crypto?.randomUUID?.() ??
+      const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() :
         Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
       const item = { id, text: text.trim(), day, important: !!important };
       this.items.push(item);
@@ -95,17 +95,17 @@
       const transaction = { item, index, day: this.today, done: !!done };
       this.items.splice(index, 1);
       if (done) this.counts[this.today] = this.done(this.today) + 1;
-      this.#pending.add(transaction);
+      this._pending.add(transaction);
       return transaction;
     }
 
     undo(transaction) {
-      if (!this.#pending.delete(transaction)) return;
+      if (!this._pending.delete(transaction)) return;
       const { item, index, day, done } = transaction;
       this.items.splice(index, 0, item);
       if (done && this.counts[day] && --this.counts[day] === 0) delete this.counts[day];
       // A click just before midnight can be undone on Saturday.
-      if (this.fridayReport?.end === day) {
+      if (this.fridayReport && this.fridayReport.end === day) {
         if (item.day <= day) this.fridayReport.open++;
         if (done) this.fridayReport.done--;
       }
@@ -116,10 +116,10 @@
     }
 
     done(day) {
-      return this.counts[day] ?? 0;
+      return this.counts[day] || 0;
     }
 
-    #summary(start, end) {
+    _summary(start, end) {
       let done = 0;
       for (const [day, count] of Object.entries(this.counts)) {
         if (day >= start && day <= end) done += count;
@@ -130,10 +130,10 @@
     week() {
       const weekday = calendarDate(this.today).getUTCDay();
       if (this.firstDay > this.friday && weekday >= 1 && weekday <= 4) {
-        return this.#summary(shift(this.today, 1 - weekday), this.today);
+        return this._summary(shift(this.today, 1 - weekday), this.today);
       }
-      if (this.fridayReport?.end === this.friday) return { ...this.fridayReport };
-      return this.#summary(shift(this.friday, -4), this.friday);
+      if (this.fridayReport && this.fridayReport.end === this.friday) return { ...this.fridayReport };
+      return this._summary(shift(this.friday, -4), this.friday);
     }
 
     showWeek() {
@@ -160,5 +160,5 @@
     }
   }
 
-  globalThis.Planner = Planner;
+  (typeof window !== 'undefined' ? window : globalThis).Planner = Planner;
 })();

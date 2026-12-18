@@ -168,6 +168,7 @@ private func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat
 private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               WKNavigationDelegate, WKScriptMessageHandler {
     private let testing = CommandLine.arguments.contains("--smoke-test")
+    private let testWindow = CommandLine.arguments.contains("--test-window")
     private let key = "widgetPlacement"
     private let store = Store()
     private var window: FloatingWindow!
@@ -190,12 +191,12 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let html = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "ui") else {
             fail("Не найден файл ui/index.html."); return
         }
-        index = html.standardizedFileURL
+        index = html.standardizedFileURL.resolvingSymlinksInPath()
         if !testing {
             if let bytes = UserDefaults.standard.data(forKey: key),
                let saved = try? JSONDecoder().decode(Placement.self, from: bytes) { placement = saved }
-            addStatusMenu()
         }
+        if !testing || testWindow { addStatusMenu() }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(self, name: "pixelday")
@@ -215,7 +216,7 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
         web = EditorView(frame: box, configuration: config)
         web.autoresizingMask = [.width, .height]
         web.navigationDelegate = self
-        web.underPageBackgroundColor = .clear
+        if #available(macOS 12.0, *) { web.underPageBackgroundColor = .clear }
         if web.responds(to: NSSelectorFromString("setDrawsBackground:")) {
             web.setValue(false, forKey: "drawsBackground")
         }
@@ -226,17 +227,17 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
         handles.finished = { [weak self] in self?.finishResize() }
         root.addSubview(handles)
         applyFrame(animate: false)
-        if testing {
-            DispatchQueue.main.asyncAfter(deadline: .now()+35) { [weak self] in
-                self?.fail("Timed out waiting for pixelInit and layout")
-            }
+        DispatchQueue.main.asyncAfter(deadline: .now()+35) { [weak self] in
+            guard let self = self, !self.initialized || !self.receivedLayout else { return }
+            self.fail("Не удалось загрузить список дел. Проверьте обновления Safari и macOS, затем откройте PixelDay из папки «Программы».")
         }
         web.loadFileURL(index, allowingReadAccessTo: index.deletingLastPathComponent())
     }
 
     private func addStatusMenu() {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "PixelDay") {
+        if #available(macOS 12.0, *),
+           let image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: "PixelDay") {
             image.isTemplate = true
             status.button?.image = image
         } else { status.button?.title = "PD" }
@@ -345,11 +346,18 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private var startupEnabled: Bool {
-        !testing && SMAppService.mainApp.status == .enabled
+        guard #available(macOS 13.0, *) else { return false }
+        return (!testing || testWindow) && SMAppService.mainApp.status == .enabled
     }
 
     private func toggleStartup(_ value: Bool) {
         guard !testing else { return }
+        guard #available(macOS 13.0, *) else {
+            notify("Как настроить автозапуск",
+                   "Откройте «Системные настройки» → «Пользователи и группы». Выберите свою учётную запись и вкладку «Объекты входа». Перетащите туда PixelDay из папки «Программы». Чтобы отключить автозапуск, выберите PixelDay в списке и нажмите «−».")
+            preferences()
+            return
+        }
         let service = SMAppService.mainApp
         do {
             if value {
@@ -390,14 +398,19 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func preferences() {
-        send("pixelPrefs", ["startup": startupEnabled, "manual": placement.manualHeight != nil])
+        send("pixelPrefs", ["startup": startupEnabled, "systemLogin": systemLogin, "manual": placement.manualHeight != nil])
+    }
+
+    private var systemLogin: Bool {
+        if #available(macOS 13.0, *) { return false }
+        return true
     }
 
     private func initializePage() {
         do {
             var state: JSON?
             if !testing { state = try store.load() }
-            var args: JSON = ["startup": startupEnabled, "manual": placement.manualHeight != nil,
+            var args: JSON = ["startup": startupEnabled, "systemLogin": systemLogin, "manual": placement.manualHeight != nil,
                               "folded": placement.folded, "state": NSNull()]
             if let state = state { args["state"] = state }
             let recovered = store.recovered
@@ -427,7 +440,7 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                didReceive message: WKScriptMessage) {
         guard message.name == "pixelday", message.frameInfo.isMainFrame,
               let source = message.frameInfo.request.url, source.isFileURL,
-              source.standardizedFileURL.path == index.path,
+              matchesBundledPage(source),
               let body = message.body as? JSON, let type = body["type"] as? String else { return }
         if type == "ready" { initializePage(); return }
         guard loaded else { return }
@@ -468,10 +481,15 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     // Only the bundled page may use the native bridge.
+    private func matchesBundledPage(_ url: URL) -> Bool {
+        let file = url.standardizedFileURL
+        return file.path == index.path || file.resolvingSymlinksInPath().path == index.path
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url, url.isFileURL,
-              url.standardizedFileURL.path == index.path, action.targetFrame?.isMainFrame == true else {
+              matchesBundledPage(url), action.targetFrame?.isMainFrame == true else {
             decisionHandler(.cancel)
             return
         }
@@ -522,6 +540,13 @@ private final class PixelDay: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func checkSmoke() {
         guard initialized && receivedLayout else { return }
+        if testWindow {
+            window.orderFrontRegardless()
+            guard window.isVisible, statusItem?.button != nil, web.window === window else {
+                fail("The widget window or menu bar item did not appear."); return
+            }
+            print("PixelDay window and menu bar item are visible.")
+        }
         let w = handles.bounds.width, h = handles.bounds.height
         guard w == 344, h >= 130, !placement.folded,
               handles.zone(at: NSPoint(x: w-22, y: 22)) == nil,
