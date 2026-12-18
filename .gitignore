@@ -11,3 +11,8 @@ tasks.xml*
 *.bak
 *.tmp
 model-tests-*/
+
+/mac/dist/
+.DS_Store
+*.dmg
+tasks.json*

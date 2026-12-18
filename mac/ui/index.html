@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru" data-sky="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>PixelDay — Мои дела</title>
+<link rel="stylesheet" href="style.css">
+<script src="model.js" defer></script>
+<script src="dog.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div id="frame">
+  <header id="title">
+    <strong>Мои дела</strong><span class="shimmer" aria-hidden="true"><i></i><canvas data-icon="star"></canvas><i></i></span>
+    <button class="tile" id="fold" title="Свернуть в плашку"><canvas data-icon="minus"></canvas></button>
+    <button class="tile pink" id="menu" title="Меню"><canvas data-icon="menu"></canvas></button>
+  </header>
+  <div id="scene">
+    <canvas id="clock" width="84" height="23"></canvas>
+    <div id="date"></div>
+  </div>
+  <canvas width="48" height="42" id="pup" aria-label="Собачка"></canvas>
+  <canvas id="love" data-icon="heart" hidden></canvas>
+  <button id="unfold" hidden title="Развернуть"><span></span><i class="tile"><canvas data-icon="down"></canvas></i></button>
+  <main>
+    <div id="progress" hidden><canvas data-icon="heart"></canvas><div class="track"><div id="fill"></div></div><b></b></div>
+    <div id="future" hidden><b></b><button>← Сегодня</button></div>
+    <div id="scroll"><div id="list"></div></div>
+    <div id="undo" hidden><span role="status"></span><button>Отменить</button></div>
+    <form id="form">
+      <input id="new" autocomplete="off" maxlength="500" placeholder="Новое дело…" aria-label="Новое дело">
+      <button type="button" class="tile" title="Календарь" id="calendar"><canvas data-icon="calendar"></canvas></button>
+      <button class="tile pink" title="Добавить дело" type="submit"><canvas data-icon="plus"></canvas></button>
+    </form>
+  </main>
+  <section id="page" hidden></section>
+  <div class="grip"></div>
+</div>
+</body></html>
